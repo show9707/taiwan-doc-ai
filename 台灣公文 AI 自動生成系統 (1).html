@@ -1,0 +1,1610 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>台灣公文 AI 自動生成系統</title>
+    <!-- 引入 Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 引入 Google Fonts: Noto Sans TC (介面) 與 Noto Serif TC (備援楷書/明體) -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;600;700&family=Noto+Serif+TC:wght@400;600;700&display=swap" rel="stylesheet">
+    <!-- 引入 html2canvas 與 jsPDF (直接前端生成 A4 PDF 下載) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['"Noto Sans TC"', '"Microsoft JhengHei"', 'sans-serif'],
+                        doc: ['"Times New Roman"', '"DFKai-SB"', '"BiauKai"', '"標楷體"', '"Noto Serif TC"', 'serif'],
+                    },
+                    colors: {
+                        brand: {
+                            50: '#f0f4f8',
+                            100: '#d9e2ec',
+                            500: '#334e68',
+                            600: '#243b53',
+                            700: '#102a43',
+                            800: '#0a1c2e',
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        body {
+            background-color: #f3f4f6;
+            color: #1f2937;
+        }
+
+        /* 符合臺灣《政府文書格式參考規範》單頁 A4 版面 */
+        .doc-paper {
+            font-family: "Times New Roman", "DFKai-SB", "BiauKai", "標楷體", "Noto Serif TC", serif;
+            background-color: #ffffff;
+            color: #000000;
+            width: 100%;
+            max-width: 210mm;
+            min-height: 270mm;
+            padding: 18mm 20mm 16mm 22mm;
+            position: relative;
+            box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.08), 0 8px 10px -6px rgba(0, 0, 0, 0.04);
+            margin: 0 auto;
+        }
+
+        /* 左側 1.5cm 裝訂線預覽標示（匯出 PDF 自動隱藏） */
+        .binding-line {
+            position: absolute;
+            top: 15mm;
+            bottom: 15mm;
+            left: 12mm;
+            border-left: 1px dashed #9ca3af;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            align-items: center;
+            padding: 35mm 0;
+            pointer-events: none;
+        }
+        .binding-line span {
+            font-size: 9pt;
+            color: #6b7280;
+            background: #ffffff;
+            padding: 2px 0;
+            transform: translateX(-50%);
+        }
+        .exporting-pdf .binding-line {
+            display: none !important;
+        }
+
+        /* 規範字級與緊湊行距（確保單頁 A4） */
+        .doc-title {
+            font-size: 20pt;
+            line-height: 28pt;
+            letter-spacing: 0.12em;
+            font-weight: 400;
+        }
+        .doc-body {
+            font-size: 16pt;
+            line-height: 23pt;
+        }
+        .doc-meta {
+            font-size: 12pt;
+            line-height: 16pt;
+        }
+        .doc-archive {
+            font-size: 10pt;
+            line-height: 13pt;
+        }
+
+        /* 藍色機關條戳樣式（比照範本） */
+        .org-stamp {
+            display: inline-block;
+            color: #1d4ed8;
+            font-family: "DFKai-SB", "BiauKai", "標楷體", "Noto Serif TC", serif;
+            font-size: 22pt;
+            font-weight: 700;
+            letter-spacing: 0.15em;
+            padding: 2px 10px;
+            border: 2px solid #1d4ed8;
+            border-radius: 2px;
+            transform: rotate(-0.8deg);
+            opacity: 0.9;
+        }
+
+        /* 錯誤反白樣式 */
+        .hl-error {
+            background-color: #fee2e2;
+            color: #991b1b;
+            border-bottom: 2px solid #dc2626;
+            padding: 0 2px;
+            border-radius: 2px;
+            cursor: help;
+        }
+        .hl-typo {
+            background-color: #f3e8ff;
+            color: #6b21a8;
+            border-bottom: 2px solid #9333ea;
+            padding: 0 2px;
+            border-radius: 2px;
+            cursor: help;
+        }
+        .hl-warn {
+            background-color: #fef9c3;
+            color: #854d0e;
+            border-bottom: 2px solid #ca8a04;
+            padding: 0 2px;
+            border-radius: 2px;
+            cursor: help;
+        }
+
+        .custom-scrollbar::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-track {
+            background: #f1f5f9;
+        }
+        .custom-scrollbar::-webkit-scrollbar-thumb {
+            background: #cbd5e1;
+            border-radius: 3px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+            background: #94a3b8;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col font-sans">
+
+    <!-- 頂部導覽列 -->
+    <header class="bg-brand-700 text-white shadow-md sticky top-0 z-30">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <div class="flex items-center space-x-3">
+                <div class="bg-white/10 p-2 rounded-lg">
+                    <svg class="w-6 h-6 text-blue-200" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path>
+                    </svg>
+                </div>
+                <div>
+                    <h1 class="text-lg sm:text-xl font-bold tracking-wide">台灣公文 AI 自動生成系統</h1>
+                    <p class="text-xs text-blue-200">依《政府文書格式參考規範》• 大學行政與社團專用</p>
+                </div>
+            </div>
+            <div class="flex items-center space-x-2 text-xs bg-brand-800/60 px-3 py-1.5 rounded-full border border-white/10 w-fit">
+                <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+                <span>支援離線運作 • 可選填 Gemini API 深度審稿</span>
+            </div>
+        </div>
+    </header>
+
+    <!-- 主內容區 -->
+    <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-5">
+
+        <!-- 功能分頁切換 -->
+        <div class="flex flex-wrap gap-2 mb-5">
+            <button id="tabBtnGenerate" onclick="switchTab('generate')"
+                class="px-4 py-2 text-sm font-semibold rounded-lg transition-all bg-brand-700 text-white shadow-sm">
+                AI 自動生成公文
+            </button>
+            <button id="tabBtnAudit" onclick="switchTab('audit')"
+                class="px-4 py-2 text-sm font-semibold rounded-lg transition-all bg-white text-gray-700 border border-gray-200 hover:bg-gray-50">
+                手動公文 AI 健檢與修改建議
+            </button>
+        </div>
+
+        <!-- ==================== 分頁一：AI 自動生成公文 ==================== -->
+        <div id="tabGenerate">
+            <!-- 快速範例帶入區 -->
+            <section class="bg-white rounded-xl shadow-sm border border-gray-200 p-4 mb-5">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
+                    <h2 class="text-sm font-semibold text-gray-700 flex items-center gap-1.5">
+                        <svg class="w-4 h-4 text-brand-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"></path>
+                        </svg>
+                        快速帶入公文範例（點擊立即填入並生成預覽）
+                    </h2>
+                    <span class="text-xs text-gray-500">支援一鍵切換四種標準公文格式</span>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                    <button onclick="loadPreset('parallel_letter')" class="text-left p-2.5 rounded-lg border border-gray-200 hover:border-brand-500 hover:bg-brand-50 transition-all group">
+                        <div class="flex items-center justify-between mb-1">
+                            <span class="text-xs font-semibold px-2 py-0.5 rounded bg-blue-100 text-blue-800">平行文 • 函</span>
+                            <span class="text-gray-400 group-hover:text-brand-600 text-xs">帶入 →</span>
+                        </div>
+                        <p class="text-xs text-gray-600 font-medium truncate">跨單位 AI 與資安講座協辦</p>
+                    </button>
+
+                    <button onclick="loadPreset('internal_memo')" class="text-left p-2.5 rounded-lg border border-gray-200 hover:border-brand-500 hover:bg-brand-50 transition-all group">
+                        <div class="flex items-center justify-between mb-1">
+                            <span class="text-xs font-semibold px-2 py-0.5 rounded bg-amber-100 text-amber-800">內部簽呈</span>
+                            <span class="text-gray-400 group-hover:text-brand-600 text-xs">帶入 →</span>
+                        </div>
+                        <p class="text-xs text-gray-600 font-medium truncate">活動經費請購與場地借用</p>
+                    </button>
+
+                    <button onclick="loadPreset('meeting_notice')" class="text-left p-2.5 rounded-lg border border-gray-200 hover:border-brand-500 hover:bg-brand-50 transition-all group">
+                        <div class="flex items-center justify-between mb-1">
+                            <span class="text-xs font-semibold px-2 py-0.5 rounded bg-emerald-100 text-emerald-800">開會通知單</span>
+                            <span class="text-gray-400 group-hover:text-brand-600 text-xs">帶入 →</span>
+                        </div>
+                        <p class="text-xs text-gray-600 font-medium truncate">系學會期末檢討會議通知</p>
+                    </button>
+
+                    <button onclick="loadPreset('upward_letter')" class="text-left p-2.5 rounded-lg border border-gray-200 hover:border-brand-500 hover:bg-brand-50 transition-all group">
+                        <div class="flex items-center justify-between mb-1">
+                            <span class="text-xs font-semibold px-2 py-0.5 rounded bg-purple-100 text-purple-800">上行文 • 函</span>
+                            <span class="text-gray-400 group-hover:text-brand-600 text-xs">帶入 →</span>
+                        </div>
+                        <p class="text-xs text-gray-600 font-medium truncate">檢送計畫成果報告書陳核</p>
+                    </button>
+                </div>
+            </section>
+
+            <!-- 左右並排工作區 -->
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+
+                <!-- 左側：公文條件與指令輸入 -->
+                <section class="lg:col-span-5 space-y-5">
+                    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
+                        <div class="flex items-center justify-between pb-3 mb-4 border-b border-gray-100">
+                            <h2 class="text-base font-bold text-gray-800 flex items-center gap-2">
+                                <span class="w-1.5 h-5 bg-brand-600 rounded-full"></span>
+                                公文條件與指令輸入
+                            </h2>
+                            <button onclick="clearForm()" class="text-xs text-gray-500 hover:text-red-600 transition-colors flex items-center gap-1 px-2 py-1 rounded hover:bg-red-50">
+                                清空重填
+                            </button>
+                        </div>
+
+                        <form id="docForm" class="space-y-3.5" onsubmit="event.preventDefault(); generateDocument(true);">
+                            <div class="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                                <div class="sm:col-span-7">
+                                    <label class="block text-xs font-semibold text-gray-700 mb-1">學校 / 機關名稱 <span class="text-red-500">*</span></label>
+                                    <input type="text" id="orgName" value="大葉大學"
+                                        class="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-brand-500 outline-none">
+                                </div>
+                                <div class="sm:col-span-5">
+                                    <label class="block text-xs font-semibold text-gray-700 mb-1">首長職銜 / 署名</label>
+                                    <input type="text" id="leaderTitle" value="校長 ○○○" placeholder="例：校長 ○○○"
+                                        class="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-brand-500 outline-none">
+                                </div>
+                            </div>
+
+                            <div class="grid grid-cols-3 gap-2.5">
+                                <div>
+                                    <label class="block text-xs font-semibold text-gray-700 mb-1">公文文別</label>
+                                    <select id="docType" onchange="toggleMeetingFields(); renderDocContent();"
+                                        class="w-full px-2 py-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-brand-500 outline-none bg-white">
+                                        <option value="函">函</option>
+                                        <option value="書函">書函</option>
+                                        <option value="開會通知單">開會通知單</option>
+                                        <option value="內部簽呈">內部簽呈</option>
+                                    </select>
+                                </div>
+                                <div>
+                                    <label class="block text-xs font-semibold text-gray-700 mb-1">速別</label>
+                                    <select id="urgency" onchange="renderDocContent();"
+                                        class="w-full px-2 py-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-brand-500 outline-none bg-white">
+                                        <option value="普通件">普通件</option>
+                                        <option value="速件">速件</option>
+                                        <option value="最速件">最速件</option>
+                                    </select>
+                                </div>
+                                <div>
+                                    <label class="block text-xs font-semibold text-gray-700 mb-1">密等</label>
+                                    <select id="classification" onchange="renderDocContent();"
+                                        class="w-full px-2 py-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-brand-500 outline-none bg-white">
+                                        <option value="">（無）</option>
+                                        <option value="密">密</option>
+                                        <option value="機密">機密</option>
+                                    </select>
+                                </div>
+                            </div>
+
+                            <div class="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                                <div class="sm:col-span-5">
+                                    <label class="block text-xs font-semibold text-gray-700 mb-1">行文方向</label>
+                                    <select id="direction" onchange="renderDocContent();"
+                                        class="w-full px-2 py-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-brand-500 outline-none bg-white">
+                                        <option value="parallel">平行文 (平級)</option>
+                                        <option value="upward">上行文 (對上級)</option>
+                                        <option value="downward">下行文 (對下級)</option>
+                                    </select>
+                                </div>
+                                <div class="sm:col-span-7">
+                                    <label class="block text-xs font-semibold text-gray-700 mb-1">受文者 <span class="text-red-500">*</span></label>
+                                    <input type="text" id="recipient" value="本校各學系"
+                                        class="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-brand-500 outline-none">
+                                </div>
+                            </div>
+
+                            <div class="grid grid-cols-2 gap-2.5">
+                                <div>
+                                    <label class="block text-xs font-semibold text-gray-700 mb-1">承辦單位 / 承辦人</label>
+                                    <input type="text" id="senderUnit" value="資訊工程學系 陳小明"
+                                        class="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-brand-500 outline-none">
+                                </div>
+                                <div>
+                                    <label class="block text-xs font-semibold text-gray-700 mb-1">聯絡電話 / 分機</label>
+                                    <input type="text" id="phone" value="04-8511888#1234"
+                                        class="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-brand-500 outline-none">
+                                </div>
+                            </div>
+
+                            <div class="grid grid-cols-2 gap-2.5">
+                                <div>
+                                    <label class="block text-xs font-semibold text-gray-700 mb-1">傳真 (選填)</label>
+                                    <input type="text" id="fax" value="04-8511889"
+                                        class="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-brand-500 outline-none">
+                                </div>
+                                <div>
+                                    <label class="block text-xs font-semibold text-gray-700 mb-1">電子信箱 (選填)</label>
+                                    <input type="text" id="email" value="csie@mail.dyu.edu.tw"
+                                        class="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-brand-500 outline-none">
+                                </div>
+                            </div>
+
+                            <div class="grid grid-cols-2 gap-2.5">
+                                <div>
+                                    <label class="block text-xs font-semibold text-gray-700 mb-1">檔號</label>
+                                    <input type="text" id="archiveCode" value="115/010201"
+                                        class="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-brand-500 outline-none">
+                                </div>
+                                <div>
+                                    <label class="block text-xs font-semibold text-gray-700 mb-1">保存年限</label>
+                                    <input type="text" id="retentionPeriod" value="5年"
+                                        class="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-brand-500 outline-none">
+                                </div>
+                            </div>
+
+                            <div class="grid grid-cols-2 gap-2.5">
+                                <div>
+                                    <label class="block text-xs font-semibold text-gray-700 mb-1">機關地址</label>
+                                    <input type="text" id="orgAddress" value="51591 彰化縣大村鄉學府路168號"
+                                        class="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-brand-500 outline-none">
+                                </div>
+                                <div>
+                                    <label class="block text-xs font-semibold text-gray-700 mb-1">發文字號 (留白自動產生)</label>
+                                    <input type="text" id="docNumber" placeholder="例：大葉字第1150001024號"
+                                        class="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-brand-500 outline-none">
+                                </div>
+                            </div>
+
+                            <!-- 開會通知單專屬欄位 -->
+                            <div id="meetingFields" class="hidden p-3 bg-emerald-50 border border-emerald-200 rounded-lg space-y-2.5">
+                                <p class="text-xs font-bold text-emerald-800">開會通知單專屬欄位</p>
+                                <div class="grid grid-cols-2 gap-2">
+                                    <input type="text" id="meetingTime" placeholder="開會時間" class="px-2.5 py-1.5 text-xs border border-emerald-300 rounded bg-white outline-none">
+                                    <input type="text" id="meetingLocation" placeholder="開會地點" class="px-2.5 py-1.5 text-xs border border-emerald-300 rounded bg-white outline-none">
+                                    <input type="text" id="meetingHost" placeholder="主持人" class="px-2.5 py-1.5 text-xs border border-emerald-300 rounded bg-white outline-none">
+                                    <input type="text" id="meetingContact" placeholder="聯絡人及電話" class="px-2.5 py-1.5 text-xs border border-emerald-300 rounded bg-white outline-none">
+                                </div>
+                            </div>
+
+                            <!-- 會辦與決行層級 -->
+                            <div class="grid grid-cols-2 gap-2.5">
+                                <div>
+                                    <label class="block text-xs font-semibold text-gray-700 mb-1">會辦單位 (選填)</label>
+                                    <input type="text" id="coUnit" placeholder="例：總務處、會計室"
+                                        class="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-brand-500 outline-none">
+                                </div>
+                                <div>
+                                    <label class="block text-xs font-semibold text-gray-700 mb-1">決行層級</label>
+                                    <select id="approvalLevel" onchange="renderDocContent();"
+                                        class="w-full px-2 py-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-brand-500 outline-none bg-white">
+                                        <option value="依分層負責規定授權單位主管決行">授權單位主管決行</option>
+                                        <option value="陳請校長核示">陳請校長核示</option>
+                                        <option value="組長／系主任決行">組長／系主任決行</option>
+                                    </select>
+                                </div>
+                            </div>
+
+                            <div>
+                                <label class="block text-xs font-semibold text-gray-700 mb-1">
+                                    給 AI 的指令 / 核心主旨方向 <span class="text-red-500">*</span>
+                                </label>
+                                <textarea id="aiInstruction" rows="2"
+                                    class="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-brand-500 outline-none resize-none">檢送本校「2026 校園資訊安全與 AI 應用講座」活動計畫書及海報電子檔各 1 份，請協助公告宣導。</textarea>
+                            </div>
+
+                            <div>
+                                <label class="block text-xs font-semibold text-gray-700 mb-1">
+                                    詳細背景與內容要點（每行一項，自動整理分點）
+                                </label>
+                                <textarea id="details" rows="4"
+                                    class="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-brand-500 outline-none custom-scrollbar">時間：115年12月24日（星期四）下午2時至4時。
+地點：本校管理大樓 B01 國際會議廳。
+參與對象：全校對人工智慧及資訊安全議題有興趣之師生（名額限 120 人）。
+報名方式：請於 115年12月20日前至校園活動報名系統完成線上報名。</textarea>
+                            </div>
+
+                            <div class="grid grid-cols-2 gap-2.5">
+                                <div>
+                                    <label class="block text-xs font-semibold text-gray-700 mb-1">附件名稱 (選填)</label>
+                                    <input type="text" id="attachment" value="活動計畫書及海報電子檔各 1 份"
+                                        class="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-brand-500 outline-none">
+                                </div>
+                                <div>
+                                    <label class="block text-xs font-semibold text-gray-700 mb-1">副本受文者 (選填)</label>
+                                    <input type="text" id="ccRecipient" value="教務處、秘書室"
+                                        class="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-brand-500 outline-none">
+                                </div>
+                            </div>
+
+                            <div class="pt-2 flex gap-2">
+                                <button type="submit" id="generateBtn"
+                                    class="flex-1 bg-brand-600 hover:bg-brand-700 text-white font-semibold py-2.5 px-4 rounded-lg shadow-sm transition-all flex items-center justify-center gap-2">
+                                    <span>AI 生成正式公文</span>
+                                </button>
+                                <button type="button" onclick="saveDraft()"
+                                    class="px-3.5 py-2.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-semibold text-sm rounded-lg transition-all">
+                                    存為草稿
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+
+                    <!-- 本機行政草稿匣 -->
+                    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-4">
+                        <div class="flex items-center justify-between mb-2.5">
+                            <h3 class="text-sm font-bold text-gray-800">本機行政草稿匣</h3>
+                            <span id="draftCount" class="text-xs text-gray-500">0 筆</span>
+                        </div>
+                        <div id="draftList" class="space-y-2 max-h-44 overflow-y-auto custom-scrollbar text-xs text-gray-500">
+                            尚無儲存的草稿。
+                        </div>
+                    </div>
+                </section>
+
+                <!-- 右側：A4 標準公文預覽區 -->
+                <section class="lg:col-span-7 space-y-4">
+                    <div class="flex flex-wrap items-center justify-between gap-3 bg-white rounded-xl shadow-sm border border-gray-200 px-4 py-3">
+                        <div class="flex flex-wrap items-center gap-2">
+                            <span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
+                            <span class="text-sm font-semibold text-gray-700">即時預覽就緒</span>
+                            <span id="folderBadge" class="text-xs px-2 py-0.5 rounded-full border border-gray-300 bg-white text-gray-700">
+                                公文夾：白色（普通件）
+                            </span>
+                        </div>
+                        <div class="flex flex-wrap items-center gap-2">
+                            <button onclick="copyFullText()" class="px-3 py-1.5 text-xs font-medium text-brand-700 bg-brand-50 hover:bg-brand-100 border border-brand-200 rounded-lg transition-colors">
+                                一鍵複製全文
+                            </button>
+                            <button onclick="downloadTXT()" class="px-3 py-1.5 text-xs font-medium text-gray-700 bg-gray-100 hover:bg-gray-200 border border-gray-300 rounded-lg transition-colors">
+                                下載 .TXT
+                            </button>
+                            <button id="downloadPdfBtn" onclick="downloadPDF()" class="px-3.5 py-1.5 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 rounded-lg shadow-sm transition-colors disabled:opacity-60">
+                                直接下載 A4 PDF
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- A4 公文紙張容器 -->
+                    <div class="overflow-x-auto pb-4">
+                        <div id="docPreviewPaper" class="doc-paper">
+                            <!-- 內容由 JS 動態渲染 -->
+                        </div>
+                    </div>
+                </section>
+            </div>
+        </div>
+
+        <!-- ==================== 分頁二：手動公文 AI 健檢與修改建議 ==================== -->
+        <div id="tabAudit" class="hidden">
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                <!-- 左側：上傳與輸入區 -->
+                <section class="lg:col-span-5 bg-white rounded-xl shadow-sm border border-gray-200 p-5 space-y-4">
+                    <div class="flex items-center justify-between">
+                        <h2 class="text-base font-bold text-gray-800">上傳或貼上您的公文草稿</h2>
+                        <button onclick="loadBadExample()" class="text-xs px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-lg font-medium">
+                            載入有錯誤的公文範例
+                        </button>
+                    </div>
+
+                    <!-- 檔案上傳 -->
+                    <label class="block w-full border-2 border-dashed border-gray-300 hover:border-brand-500 rounded-xl p-4 text-center cursor-pointer transition-colors bg-gray-50">
+                        <input type="file" id="auditFileInput" accept=".txt,.md,.csv" class="hidden" onchange="handleAuditFileUpload(event)">
+                        <p class="text-xs font-semibold text-gray-700">點擊上傳公文文字檔（.txt / .md / .csv）</p>
+                        <p class="text-[11px] text-gray-500 mt-0.5">純前端解析，檔案不會上傳至外部伺服器</p>
+                    </label>
+
+                    <div class="grid grid-cols-2 gap-3">
+                        <div>
+                            <label class="block text-xs font-semibold text-gray-700 mb-1">預期公文文別</label>
+                            <select id="auditDocType" class="w-full px-2.5 py-2 text-sm border border-gray-300 rounded-lg bg-white outline-none">
+                                <option value="函">函</option>
+                                <option value="書函">書函</option>
+                                <option value="開會通知單">開會通知單</option>
+                                <option value="內部簽呈">內部簽呈</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-semibold text-gray-700 mb-1">行文方向</label>
+                            <select id="auditDirection" class="w-full px-2.5 py-2 text-sm border border-gray-300 rounded-lg bg-white outline-none">
+                                <option value="parallel">平行文（請 查照）</option>
+                                <option value="upward">上行文（請 核示 / 鑒核）</option>
+                                <option value="downward">下行文（請 照辦）</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-semibold text-gray-700 mb-1">公文草稿內容</label>
+                        <textarea id="auditText" rows="9" placeholder="請貼上您手動撰寫的公文內容..."
+                            class="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-brand-500 outline-none custom-scrollbar"></textarea>
+                    </div>
+
+                    <!-- Gemini API Key 設定區 -->
+                    <div class="p-3 bg-blue-50 border border-blue-200 rounded-xl space-y-1.5">
+                        <div class="flex items-center justify-between gap-2">
+                            <label class="text-xs font-bold text-blue-900">Gemini API Key（選填，啟用真正 AI 深度審稿）</label>
+                            <span id="geminiModeBadge" class="text-[11px] px-2 py-0.5 rounded-full bg-gray-200 text-gray-700 font-semibold">
+                                目前：離線規則模式
+                            </span>
+                        </div>
+                        <input type="password" id="geminiApiKey" oninput="saveGeminiKey(this.value)" placeholder="貼上 AIza... 開頭的免費 API Key"
+                            class="w-full px-3 py-1.5 text-xs border border-blue-300 rounded-lg bg-white outline-none focus:ring-2 focus:ring-blue-500">
+                        <p class="text-[11px] text-blue-800/80">
+                            有填寫時將自動查詢可用模型並呼叫 Gemini 抓出任意錯字（如「有v姓趣」）、無效日期與語病；留白則使用離線規則健檢。
+                        </p>
+                    </div>
+
+                    <button id="runAuditBtn" onclick="runDocAudit()"
+                        class="w-full bg-brand-700 hover:bg-brand-800 text-white font-semibold py-2.5 px-4 rounded-lg shadow-sm transition-all">
+                        開始 AI 公文健檢與提出修改建議
+                    </button>
+                    <button type="button" onclick="copyAuditPrompt()"
+                        class="w-full bg-white hover:bg-gray-50 text-brand-700 border border-brand-200 font-semibold py-2 px-4 rounded-lg text-xs transition-all">
+                        📋 複製草稿＋專業審稿指令（免 API 貼至學校 AI / ChatGPT）
+                    </button>
+                </section>
+
+                <!-- 右側：健檢報告與修正對照 -->
+                <section class="lg:col-span-7 bg-white rounded-xl shadow-sm border border-gray-200 p-5 space-y-4">
+                    <div class="flex items-center justify-between border-b border-gray-100 pb-3">
+                        <h2 class="text-base font-bold text-gray-800">AI 健檢報告與修正對照</h2>
+                        <span id="auditScoreBadge" class="text-xs font-bold px-3 py-1 rounded-full bg-gray-100 text-gray-600">
+                            尚未健檢
+                        </span>
+                    </div>
+
+                    <div id="auditResultArea" class="space-y-4">
+                        <p class="text-sm text-gray-500 py-10 text-center">
+                            請於左側上傳文字檔、貼上公文草稿或點擊「載入有錯誤的公文範例」，再按下「開始 AI 公文健檢」。
+                        </p>
+                    </div>
+                </section>
+            </div>
+        </div>
+    </main>
+
+    <!-- Toast 提示訊息 -->
+    <div id="toast" class="fixed bottom-5 right-5 bg-gray-900 text-white text-xs font-medium px-4 py-2.5 rounded-lg shadow-lg opacity-0 pointer-events-none transition-opacity duration-300 z-50">
+        已複製
+    </div>
+
+    <script>
+        const DRAFT_STORAGE_KEY = 'tw_official_doc_drafts_v1';
+        const GEMINI_KEY_STORAGE = 'tw_official_doc_gemini_key_v1';
+        let lastRevisedDraft = '';
+
+        // 切換分頁
+        function switchTab(tab) {
+            const genDiv = document.getElementById('tabGenerate');
+            const auditDiv = document.getElementById('tabAudit');
+            const genBtn = document.getElementById('tabBtnGenerate');
+            const auditBtn = document.getElementById('tabBtnAudit');
+
+            if (tab === 'generate') {
+                genDiv.classList.remove('hidden');
+                auditDiv.classList.add('hidden');
+                genBtn.className = 'px-4 py-2 text-sm font-semibold rounded-lg transition-all bg-brand-700 text-white shadow-sm';
+                auditBtn.className = 'px-4 py-2 text-sm font-semibold rounded-lg transition-all bg-white text-gray-700 border border-gray-200 hover:bg-gray-50';
+            } else {
+                genDiv.classList.add('hidden');
+                auditDiv.classList.remove('hidden');
+                auditBtn.className = 'px-4 py-2 text-sm font-semibold rounded-lg transition-all bg-brand-700 text-white shadow-sm';
+                genBtn.className = 'px-4 py-2 text-sm font-semibold rounded-lg transition-all bg-white text-gray-700 border border-gray-200 hover:bg-gray-50';
+            }
+        }
+
+        function showToast(msg) {
+            const toast = document.getElementById('toast');
+            toast.textContent = msg;
+            toast.classList.remove('opacity-0');
+            clearTimeout(window._toastTimer);
+            window._toastTimer = setTimeout(() => toast.classList.add('opacity-0'), 3000);
+        }
+
+        function escapeHtml(str) {
+            return String(str || '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;');
+        }
+
+        function getMinguoDate() {
+            const now = new Date();
+            return `中華民國${now.getFullYear() - 1911}年${now.getMonth() + 1}月${now.getDate()}日`;
+        }
+
+        function toggleMeetingFields() {
+            const docType = document.getElementById('docType').value;
+            const box = document.getElementById('meetingFields');
+            if (docType === '開會通知單') {
+                box.classList.remove('hidden');
+            } else {
+                box.classList.add('hidden');
+            }
+        }
+
+        function updateFolderBadge(urgency, classification) {
+            const badge = document.getElementById('folderBadge');
+            if (classification === '機密' || classification === '密') {
+                badge.textContent = '公文夾：黃色（機密件）';
+                badge.className = 'text-xs px-2 py-0.5 rounded-full border border-yellow-400 bg-yellow-100 text-yellow-900 font-semibold';
+            } else if (urgency === '最速件') {
+                badge.textContent = '公文夾：紅色（最速件）';
+                badge.className = 'text-xs px-2 py-0.5 rounded-full border border-red-400 bg-red-100 text-red-900 font-semibold';
+            } else if (urgency === '速件') {
+                badge.textContent = '公文夾：藍色（速件）';
+                badge.className = 'text-xs px-2 py-0.5 rounded-full border border-blue-400 bg-blue-100 text-blue-900 font-semibold';
+            } else {
+                badge.textContent = '公文夾：白色（普通件）';
+                badge.className = 'text-xs px-2 py-0.5 rounded-full border border-gray-300 bg-white text-gray-700';
+            }
+        }
+
+        function getEtiquette(direction, docType) {
+            if (docType === '內部簽呈') return '請 核示。';
+            if (direction === 'upward') return '請 鑒核。';
+            if (direction === 'downward') return '請 照辦。';
+            return '請 查照。';
+        }
+
+        // 集中取得並整理公文資料（自動避免期望語贅疊與過謙）
+        function getDocData() {
+            const orgName = document.getElementById('orgName').value.trim() || '大葉大學';
+            const leaderTitle = document.getElementById('leaderTitle').value.trim();
+            const docType = document.getElementById('docType').value;
+            const urgency = document.getElementById('urgency').value;
+            const classification = document.getElementById('classification').value;
+            const direction = document.getElementById('direction').value;
+            const recipient = document.getElementById('recipient').value.trim() || '如正副本';
+            const senderUnit = document.getElementById('senderUnit').value.trim();
+            const phone = document.getElementById('phone').value.trim();
+            const fax = document.getElementById('fax').value.trim();
+            const email = document.getElementById('email').value.trim();
+            const archiveCode = document.getElementById('archiveCode').value.trim();
+            const retentionPeriod = document.getElementById('retentionPeriod').value.trim();
+            const orgAddress = document.getElementById('orgAddress').value.trim();
+            const customDocNo = document.getElementById('docNumber').value.trim();
+            const coUnit = document.getElementById('coUnit').value.trim();
+            const approvalLevel = document.getElementById('approvalLevel').value;
+            const rawInstruction = document.getElementById('aiInstruction').value.trim() || '（請輸入主旨方向）';
+            const rawDetails = document.getElementById('details').value.trim();
+            const attachment = document.getElementById('attachment').value.trim();
+            const ccRecipient = document.getElementById('ccRecipient').value.trim();
+
+            const dateStr = getMinguoDate();
+            const minguoYear = new Date().getFullYear() - 1911;
+            const docNoText = customDocNo || (docType === '內部簽呈' ? `簽字第${minguoYear}000123號` : `${orgName.slice(0, 2)}字第${minguoYear}0001024號`);
+            const etiquette = getEtiquette(direction, docType);
+
+            // 自動清理對內平行文過度謙抑或贅疊之期望語
+            let cleanedInstruction = rawInstruction.replace(/[。．]+$/, '');
+            if (direction === 'parallel' && recipient.includes('本校')) {
+                cleanedInstruction = cleanedInstruction.replace(/敬請惠予/g, '請');
+            }
+            const subjectEndsWithEtiquette = /(查照|鑒核|核示|照辦|備查)$/.test(cleanedInstruction);
+            const fullSubject = subjectEndsWithEtiquette ? `${cleanedInstruction}。` : `${cleanedInstruction}，${etiquette}`;
+
+            const detailLines = rawDetails
+                ? rawDetails.split('\n').map(s => s.trim()).filter(Boolean)
+                : [];
+
+            return {
+                orgName, leaderTitle, docType, urgency, classification, direction, recipient,
+                senderUnit, phone, fax, email, archiveCode, retentionPeriod, orgAddress,
+                docNoText, dateStr, coUnit, approvalLevel, fullSubject, detailLines,
+                attachment, ccRecipient,
+                meetingTime: document.getElementById('meetingTime').value.trim(),
+                meetingLocation: document.getElementById('meetingLocation').value.trim(),
+                meetingHost: document.getElementById('meetingHost').value.trim(),
+                meetingContact: document.getElementById('meetingContact').value.trim() || phone
+            };
+        }
+
+        // 四種公文範例（已修正為旨件相符、精準期望語、含首長職銜）
+        function loadPreset(type) {
+            if (type === 'parallel_letter') {
+                document.getElementById('docType').value = '函';
+                document.getElementById('leaderTitle').value = '校長 ○○○';
+                document.getElementById('urgency').value = '普通件';
+                document.getElementById('classification').value = '';
+                document.getElementById('direction').value = 'parallel';
+                document.getElementById('recipient').value = '本校各學系';
+                document.getElementById('aiInstruction').value = '檢送本校「2026 校園資訊安全與 AI 應用講座」活動計畫書及海報電子檔各 1 份，請協助公告宣導。';
+                document.getElementById('details').value = '時間：115年12月24日（星期四）下午2時至4時。\n地點：本校管理大樓 B01 國際會議廳。\n參與對象：全校對人工智慧及資訊安全議題有興趣之師生（名額限 120 人）。\n報名方式：請於 115年12月20日前至校園活動報名系統完成線上報名。';
+                document.getElementById('attachment').value = '活動計畫書及海報電子檔各 1 份';
+                document.getElementById('ccRecipient').value = '教務處、秘書室';
+            } else if (type === 'internal_memo') {
+                document.getElementById('docType').value = '內部簽呈';
+                document.getElementById('leaderTitle').value = '';
+                document.getElementById('urgency').value = '速件';
+                document.getElementById('classification').value = '';
+                document.getElementById('direction').value = 'upward';
+                document.getElementById('recipient').value = '校長';
+                document.getElementById('aiInstruction').value = '有關本系辦理「校園 AI 應用工作坊」活動經費請購及場地借用一案，檢附活動經費概算表 1 份，簽請核示。';
+                document.getElementById('details').value = '為提升學生實作能力，擬於 115年12月28日辦理旨揭工作坊。\n預估經費新臺幣 18,000 元整（含講師鐘點費及教材印刷費），擬由本系高教深耕計畫相關經費項下支應。\n擬請同意借用工學大樓 302 電腦教室作為活動場地。';
+                document.getElementById('attachment').value = '活動經費概算表 1 份';
+                document.getElementById('ccRecipient').value = '';
+                document.getElementById('coUnit').value = '總務處、會計室';
+            } else if (type === 'meeting_notice') {
+                document.getElementById('docType').value = '開會通知單';
+                document.getElementById('leaderTitle').value = '系主任 ○○○';
+                document.getElementById('urgency').value = '速件';
+                document.getElementById('classification').value = '';
+                document.getElementById('direction').value = 'parallel';
+                document.getElementById('recipient').value = '資訊工程學系系學會各幹部';
+                document.getElementById('meetingTime').value = '115年12月30日（星期三）下午3時';
+                document.getElementById('meetingLocation').value = '工學大樓 205 研討室';
+                document.getElementById('meetingHost').value = '陳小明 會長';
+                document.getElementById('meetingContact').value = '林小華（04-8511888#1235）';
+                document.getElementById('aiInstruction').value = '檢送本系學會 115 學年度第 1 學期期末檢討會議開會通知單及會議議程各 1 份，請準時出席。';
+                document.getElementById('details').value = '請各組幹部事先準備本學期活動成果簡報與經費結算表。\n不克出席者請於會前 1 日向聯絡人請假。';
+                document.getElementById('attachment').value = '會議議程 1 份';
+                document.getElementById('ccRecipient').value = '課外活動暨服務學習中心';
+            } else if (type === 'upward_letter') {
+                document.getElementById('docType').value = '函';
+                document.getElementById('leaderTitle').value = '校長 ○○○';
+                document.getElementById('urgency').value = '普通件';
+                document.getElementById('classification').value = '';
+                document.getElementById('direction').value = 'upward';
+                document.getElementById('recipient').value = '教育部';
+                document.getElementById('aiInstruction').value = '檢送本校執行「115年度數位素養提升計畫」成果報告書（含核銷明細表）1 份，請鑒核。';
+                document.getElementById('details').value = '依 貴部 115年3月10日臺教資字第1150023456號函辦理。\n旨揭計畫已於 115年11月30日執行完畢，各項績效指標均已達成。';
+                document.getElementById('attachment').value = '成果報告書（含核銷明細表）1 份';
+                document.getElementById('ccRecipient').value = '本校秘書室、會計室';
+            }
+            toggleMeetingFields();
+            renderDocContent();
+            showToast('已帶入公文範例！');
+        }
+
+        function clearForm() {
+            document.getElementById('recipient').value = '';
+            document.getElementById('aiInstruction').value = '';
+            document.getElementById('details').value = '';
+            document.getElementById('attachment').value = '';
+            document.getElementById('ccRecipient').value = '';
+            document.getElementById('docNumber').value = '';
+            renderDocContent();
+        }
+
+        function generateDocument(scroll = false) {
+            renderDocContent();
+            showToast('已生成符合規範之公文預覽！');
+            if (scroll && window.innerWidth < 1024) {
+                document.getElementById('docPreviewPaper').scrollIntoView({ behavior: 'smooth' });
+            }
+        }
+
+        // 渲染符合《政府文書格式參考規範》與範本版面的 A4 公文
+        function renderDocContent() {
+            const d = getDocData();
+            updateFolderBadge(d.urgency, d.classification);
+
+            const cnNums = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十'];
+            const detailsHTML = d.detailLines.map((line, i) => `
+                <div class="flex items-start mt-1">
+                    <span class="shrink-0 w-[2.2em]">${cnNums[i] || (i + 1)}、</span>
+                    <div class="flex-1">${escapeHtml(line)}</div>
+                </div>
+            `).join('');
+
+            const meetingBlock = d.docType === '開會通知單' ? `
+                <div class="doc-meta mt-3 space-y-0.5">
+                    <div>開會時間：${escapeHtml(d.meetingTime || '（未填寫）')}</div>
+                    <div>開會地點：${escapeHtml(d.meetingLocation || '（未填寫）')}</div>
+                    <div>主持人：${escapeHtml(d.meetingHost || '（未填寫）')}</div>
+                    <div>聯絡人及電話：${escapeHtml(d.meetingContact || '（未填寫）')}</div>
+                </div>
+            ` : '';
+
+            const signBlock = d.docType === '內部簽呈' ? `
+                <div class="doc-meta mt-6 space-y-1">
+                    ${d.coUnit ? `<div>會辦單位：${escapeHtml(d.coUnit)}</div>` : ''}
+                    <div>決行層級：${escapeHtml(d.approvalLevel)}</div>
+                </div>
+            ` : '';
+
+            const paper = document.getElementById('docPreviewPaper');
+            paper.innerHTML = `
+                <div class="binding-line">
+                    <span>裝</span><span>訂</span><span>線</span>
+                </div>
+
+                <!-- 右上角檔號與保存年限 (10pt) -->
+                <div class="flex justify-end doc-archive mb-1">
+                    <div class="w-48 text-left">
+                        <div>檔　　號：${escapeHtml(d.archiveCode)}</div>
+                        <div>保存年限：${escapeHtml(d.retentionPeriod)}</div>
+                    </div>
+                </div>
+
+                <!-- 機關全銜與文別 (20pt 置中，無分隔線) -->
+                <div class="text-center doc-title mb-3">
+                    ${escapeHtml(d.orgName)}　${escapeHtml(d.docType)}
+                </div>
+
+                <!-- 右側機關聯絡資訊 (12pt) -->
+                <div class="flex justify-end doc-meta mb-3">
+                    <div class="w-[52%] text-left leading-[15pt]">
+                        ${d.orgAddress ? `<div>地址：${escapeHtml(d.orgAddress)}</div>` : ''}
+                        ${d.senderUnit ? `<div>承辦人：${escapeHtml(d.senderUnit)}</div>` : ''}
+                        ${d.phone ? `<div>電話：${escapeHtml(d.phone)}</div>` : ''}
+                        ${d.fax ? `<div>傳真：${escapeHtml(d.fax)}</div>` : ''}
+                        ${d.email ? `<div>電子信箱：${escapeHtml(d.email)}</div>` : ''}
+                    </div>
+                </div>
+
+                <!-- 受文者 (16pt) -->
+                <div class="doc-body mb-1.5">
+                    受文者：${escapeHtml(d.recipient)}
+                </div>
+
+                <!-- 發文要件 (12pt) -->
+                <div class="doc-meta mb-4 space-y-0.5">
+                    <div>發文日期：${escapeHtml(d.dateStr)}</div>
+                    <div>發文字號：${escapeHtml(d.docNoText)}</div>
+                    <div>速別：${escapeHtml(d.urgency)}</div>
+                    <div>密等及解密條件或保密期限：${escapeHtml(d.classification || '')}</div>
+                    <div>附件：${escapeHtml(d.attachment || '')}</div>
+                </div>
+
+                ${meetingBlock}
+
+                <!-- 主旨段 (16pt 懸掛縮排，不另起空行) -->
+                <div class="doc-body flex items-start mt-3 mb-2">
+                    <span class="shrink-0 w-[3.2em]">主旨：</span>
+                    <div class="flex-1">${escapeHtml(d.fullSubject)}</div>
+                </div>
+
+                <!-- 說明段 (16pt，標號緊接文句) -->
+                ${d.detailLines.length > 0 ? `
+                <div class="doc-body mt-2">
+                    <div>說明：</div>
+                    <div class="pl-[2em]">
+                        ${detailsHTML}
+                    </div>
+                </div>` : ''}
+
+                ${signBlock}
+
+                <!-- 正副本 (12pt) -->
+                <div class="doc-meta mt-8 space-y-0.5">
+                    <div>正本：${escapeHtml(d.recipient)}</div>
+                    <div>副本：${escapeHtml(d.ccRecipient || '')}</div>
+                </div>
+
+                <!-- 藍色機關條戳與首長署名（比照規範與範本） -->
+                ${d.docType !== '內部簽呈' ? `
+                <div class="mt-6 flex items-center gap-4">
+                    <span class="org-stamp">${escapeHtml(d.orgName)}</span>
+                    ${d.leaderTitle ? `<span class="doc-body font-bold tracking-widest">${escapeHtml(d.leaderTitle)}</span>` : ''}
+                </div>` : ''}
+
+                <!-- 頁碼 (10pt) -->
+                <div class="doc-archive text-center mt-10">
+                    第1頁　共1頁
+                </div>
+            `;
+        }
+
+        // 專用純文字產生器：確保 .TXT 與複製全文的「主旨：」「一、」緊接文句不換行，且含首長署名
+        function generatePlainTextDoc() {
+            const d = getDocData();
+            const cnNums = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十'];
+            const lines = [];
+
+            if (d.archiveCode) lines.push(`檔　　號：${d.archiveCode}`);
+            if (d.retentionPeriod) lines.push(`保存年限：${d.retentionPeriod}`);
+            lines.push(`${d.orgName}　${d.docType}`);
+            if (d.orgAddress) lines.push(`地址：${d.orgAddress}`);
+            if (d.senderUnit) lines.push(`承辦人：${d.senderUnit}`);
+            if (d.phone) lines.push(`電話：${d.phone}`);
+            if (d.fax) lines.push(`傳真：${d.fax}`);
+            if (d.email) lines.push(`電子信箱：${d.email}`);
+            lines.push('');
+            lines.push(`受文者：${d.recipient}`);
+            lines.push(`發文日期：${d.dateStr}`);
+            lines.push(`發文字號：${d.docNoText}`);
+            lines.push(`速別：${d.urgency}`);
+            lines.push(`密等及解密條件或保密期限：${d.classification || ''}`);
+            lines.push(`附件：${d.attachment || ''}`);
+
+            if (d.docType === '開會通知單') {
+                lines.push(`開會時間：${d.meetingTime || '（未填寫）'}`);
+                lines.push(`開會地點：${d.meetingLocation || '（未填寫）'}`);
+                lines.push(`主持人：${d.meetingHost || '（未填寫）'}`);
+                lines.push(`聯絡人及電話：${d.meetingContact || '（未填寫）'}`);
+            }
+
+            lines.push('');
+            lines.push(`主旨：${d.fullSubject}`);
+
+            if (d.detailLines.length > 0) {
+                lines.push('說明：');
+                d.detailLines.forEach((line, i) => {
+                    lines.push(`${cnNums[i] || (i + 1)}、${line}`);
+                });
+            }
+
+            if (d.docType === '內部簽呈') {
+                lines.push('');
+                if (d.coUnit) lines.push(`會辦單位：${d.coUnit}`);
+                lines.push(`決行層級：${d.approvalLevel}`);
+            }
+
+            lines.push('');
+            lines.push(`正本：${d.recipient}`);
+            lines.push(`副本：${d.ccRecipient || ''}`);
+
+            if (d.docType !== '內部簽呈') {
+                lines.push('');
+                const sig = d.leaderTitle ? `${d.orgName}　${d.leaderTitle}` : d.orgName;
+                lines.push(sig);
+            }
+
+            lines.push('');
+            lines.push('第1頁　共1頁');
+            return lines.join('\n');
+        }
+
+        // 複製全文
+        function copyFullText() {
+            const text = generatePlainTextDoc();
+            const ta = document.createElement('textarea');
+            ta.value = text;
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.select();
+            try {
+                document.execCommand('copy');
+                showToast('公文全文（已最佳化排版）已複製到剪貼簿！');
+            } catch {
+                showToast('複製失敗，請手動選取複製');
+            } finally {
+                document.body.removeChild(ta);
+            }
+        }
+
+        // 下載 .TXT
+        function downloadTXT() {
+            const text = generatePlainTextDoc();
+            const docType = document.getElementById('docType').value || '公文';
+            const now = new Date();
+            const ds = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
+            const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `${docType}_${ds}.txt`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+            showToast('已下載標準排版純文字公文 (.txt)！');
+        }
+
+        // 直接下載單頁 A4 PDF（等比例縮放保證一頁內）
+        async function exportElementToSinglePagePDF(element, filename, btnEl) {
+            const origText = btnEl ? btnEl.textContent : '';
+            if (btnEl) {
+                btnEl.disabled = true;
+                btnEl.textContent = '產生 PDF 中...';
+            }
+            element.classList.add('exporting-pdf');
+            try {
+                const canvas = await html2canvas(element, {
+                    scale: 2,
+                    useCORS: true,
+                    backgroundColor: '#ffffff',
+                    logging: false
+                });
+                const imgData = canvas.toDataURL('image/jpeg', 0.96);
+                const { jsPDF } = window.jspdf;
+                const pdf = new jsPDF({ orientation: 'p', unit: 'mm', format: 'a4' });
+                const pageW = pdf.internal.pageSize.getWidth();
+                const pageH = pdf.internal.pageSize.getHeight();
+                let imgW = pageW;
+                let imgH = (canvas.height * imgW) / canvas.width;
+                if (imgH > pageH) {
+                    const ratio = pageH / imgH;
+                    imgH = pageH;
+                    imgW = imgW * ratio;
+                }
+                const offsetX = (pageW - imgW) / 2;
+                pdf.addImage(imgData, 'JPEG', offsetX, 0, imgW, imgH);
+                pdf.save(filename);
+                showToast('A4 PDF 已下載完成！');
+            } catch (err) {
+                console.warn(err);
+                showToast('產生 PDF 失敗，請改用複製全文');
+            } finally {
+                element.classList.remove('exporting-pdf');
+                if (btnEl) {
+                    btnEl.disabled = false;
+                    btnEl.textContent = origText;
+                }
+            }
+        }
+
+        function downloadPDF() {
+            const docType = document.getElementById('docType').value || '公文';
+            const now = new Date();
+            const ds = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
+            exportElementToSinglePagePDF(
+                document.getElementById('docPreviewPaper'),
+                `${docType}_${ds}.pdf`,
+                document.getElementById('downloadPdfBtn')
+            );
+        }
+
+        // 本機行政草稿匣
+        function getDrafts() {
+            try { return JSON.parse(localStorage.getItem(DRAFT_STORAGE_KEY) || '[]'); }
+            catch { return []; }
+        }
+        function saveDraft() {
+            const drafts = getDrafts();
+            const title = (document.getElementById('aiInstruction').value.trim() || '未命名公文').slice(0, 22);
+            const entry = {
+                id: Date.now(),
+                title,
+                docType: document.getElementById('docType').value,
+                savedAt: new Date().toLocaleString('zh-TW', { hour12: false }),
+                data: {
+                    orgName: document.getElementById('orgName').value,
+                    leaderTitle: document.getElementById('leaderTitle').value,
+                    docType: document.getElementById('docType').value,
+                    urgency: document.getElementById('urgency').value,
+                    classification: document.getElementById('classification').value,
+                    direction: document.getElementById('direction').value,
+                    recipient: document.getElementById('recipient').value,
+                    senderUnit: document.getElementById('senderUnit').value,
+                    phone: document.getElementById('phone').value,
+                    fax: document.getElementById('fax').value,
+                    email: document.getElementById('email').value,
+                    archiveCode: document.getElementById('archiveCode').value,
+                    retentionPeriod: document.getElementById('retentionPeriod').value,
+                    orgAddress: document.getElementById('orgAddress').value,
+                    docNumber: document.getElementById('docNumber').value,
+                    coUnit: document.getElementById('coUnit').value,
+                    approvalLevel: document.getElementById('approvalLevel').value,
+                    aiInstruction: document.getElementById('aiInstruction').value,
+                    details: document.getElementById('details').value,
+                    attachment: document.getElementById('attachment').value,
+                    ccRecipient: document.getElementById('ccRecipient').value
+                }
+            };
+            drafts.unshift(entry);
+            localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(drafts.slice(0, 20)));
+            renderDraftList();
+            showToast('已儲存至本機草稿匣！');
+        }
+        function loadDraft(id) {
+            const entry = getDrafts().find(d => d.id === id);
+            if (!entry) return;
+            Object.entries(entry.data).forEach(([k, v]) => {
+                const el = document.getElementById(k);
+                if (el) el.value = v || '';
+            });
+            toggleMeetingFields();
+            renderDocContent();
+            showToast('已載入草稿！');
+        }
+        function deleteDraft(id) {
+            const drafts = getDrafts().filter(d => d.id !== id);
+            localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(drafts));
+            renderDraftList();
+        }
+        function renderDraftList() {
+            const drafts = getDrafts();
+            document.getElementById('draftCount').textContent = `${drafts.length} 筆`;
+            const container = document.getElementById('draftList');
+            if (drafts.length === 0) {
+                container.innerHTML = '<p class="text-gray-400">尚無儲存的草稿。</p>';
+                return;
+            }
+            container.innerHTML = drafts.map(d => `
+                <div class="flex items-center justify-between gap-2 p-2 rounded-lg border border-gray-200 hover:bg-gray-50">
+                    <button onclick="loadDraft(${d.id})" class="text-left flex-1 min-w-0">
+                        <div class="font-semibold text-gray-800 truncate">[${escapeHtml(d.docType)}] ${escapeHtml(d.title)}</div>
+                        <div class="text-[11px] text-gray-400">${escapeHtml(d.savedAt)}</div>
+                    </button>
+                    <button onclick="deleteDraft(${d.id})" class="text-xs text-red-500 hover:text-red-700 px-1.5 py-0.5 rounded hover:bg-red-50">刪除</button>
+                </div>
+            `).join('');
+        }
+
+        // ==================== 分頁二：手動公文 AI 健檢 ====================
+        function saveGeminiKey(val) {
+            const key = (val || '').trim();
+            localStorage.setItem(GEMINI_KEY_STORAGE, key);
+            updateGeminiBadge(key);
+        }
+        function updateGeminiBadge(key) {
+            const badge = document.getElementById('geminiModeBadge');
+            if (key) {
+                badge.textContent = '目前：Gemini AI 深度模式';
+                badge.className = 'text-[11px] px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-semibold';
+            } else {
+                badge.textContent = '目前：離線規則模式';
+                badge.className = 'text-[11px] px-2 py-0.5 rounded-full bg-gray-200 text-gray-700 font-semibold';
+            }
+        }
+
+        function handleAuditFileUpload(e) {
+            const file = e.target.files?.[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = ev => {
+                document.getElementById('auditText').value = ev.target.result || '';
+                showToast(`已載入檔案：${file.name}`);
+            };
+            reader.readAsText(file, 'UTF-8');
+        }
+
+        function loadBadExample() {
+            document.getElementById('auditText').value = `大葉大學 函
+檔號：115/010201
+保存年限：5年
+受文者：本校各學系
+主旨：我們系上要舉辦一個超棒的 AI 講座，希望大家可以來參加，請核示。
+說明：
+1、活動截止日期至115年12月66號前止。
+2、歡迎對 AI 有v姓趣的師生在次報名，我們以經準備好場地了。`;
+            showToast('已載入包含錯誤的公文範例！');
+        }
+
+        // 一鍵複製「公文草稿＋專業審稿指令」，供無 API Key 的學校公務人員貼至其他 AI 工具使用
+        function copyAuditPrompt() {
+            const text = document.getElementById('auditText').value.trim();
+            if (!text) {
+                showToast('請先輸入或上傳公文草稿！');
+                return;
+            }
+            const docType = document.getElementById('auditDocType').value;
+            const direction = document.getElementById('auditDirection').value;
+            const promptText = `你是一位台灣資深公文審稿專家。請依《政府文書格式參考規範》檢查以下「${docType}」（行文方向：${direction}）是否有：
+1. 錯別字或誤植的英文字母
+2. 不合理日期（注意：請勿將「檔號」誤判為日期）
+3. 主旨與附件內容是否一致
+4. 期望語是否正確、有沒有贅疊或對內過謙
+5. 口語詞彙、語病或格式換行問題
+
+請列出問題清單，並直接提供一份修正後的完整公文草稿。
+
+--- 公文內容 ---
+${text}`;
+
+            const ta = document.createElement('textarea');
+            ta.value = promptText;
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.select();
+            try {
+                document.execCommand('copy');
+                showToast('已複製「公文＋審稿指令」，可直接貼到學校 AI 工具！');
+            } catch {
+                showToast('複製失敗，請手動選取');
+            } finally {
+                document.body.removeChild(ta);
+            }
+        }
+
+        // 針對單一問題執行「一鍵修正」
+        function applySingleFix(index) {
+            const issue = window._currentAuditIssues?.[index];
+            const editor = document.getElementById('revisedDraftEditor');
+            if (!issue || !editor || !issue.fixFrom || typeof issue.fixTo !== 'string') return;
+            if (editor.value.includes(issue.fixFrom)) {
+                editor.value = editor.value.split(issue.fixFrom).join(issue.fixTo);
+                lastRevisedDraft = editor.value;
+                showToast(`已修正：「${issue.fixFrom}」→「${issue.fixTo || '（已刪除）'}」`);
+            } else {
+                showToast(`草稿中已找不到「${issue.fixFrom}」，可能已經修正過了`);
+            }
+        }
+
+        // 呼叫 Gemini API（自動查詢 ListModels 並搭配備援清單）
+        async function runGeminiAudit(apiKey, text, docType, direction) {
+            const fallbackModels = [
+                'gemini-2.5-flash',
+                'gemini-2.0-flash',
+                'gemini-1.5-flash',
+                'gemini-1.5-flash-latest'
+            ];
+            let modelsToTry = [...fallbackModels];
+            try {
+                const listRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`);
+                if (listRes.ok) {
+                    const listData = await listRes.json();
+                    const available = (listData.models || [])
+                        .filter(m => (m.supportedGenerationMethods || []).includes('generateContent'))
+                        .map(m => m.name.replace(/^models\//, ''))
+                        .filter(name => name.includes('gemini') && name.includes('flash'));
+                    if (available.length > 0) {
+                        modelsToTry = [...new Set([...available, ...fallbackModels])];
+                    }
+                }
+            } catch (e) {
+                // 若 ListModels 被阻擋，仍繼續嘗試預設清單
+            }
+
+            const prompt = `你是台灣資深公文審稿專家。請檢查以下「${docType}」（行文方向：${direction}）是否有任何錯別字、夾雜英文字母誤植（如「有v姓趣」「書f室」）、不合理日期（如「12月66號」）、期望語錯誤、口語詞彙、語病或格式問題。
+注意：不要把「檔號：115/010201」誤判為日期。
+請嚴格以 JSON 回傳（不要加 markdown 標記），格式如下：
+{
+  "score": 85,
+  "issues": [
+    { "level": "高優先", "title": "簡短標題", "desc": "說明與建議修正", "snippet": "原文錯誤片段", "fixTo": "建議替換後的文字（若無明確替換文字請留空字串）" }
+  ],
+  "revisedText": "修正後的完整公文文字"
+}
+
+公文內容：
+${text}`;
+
+            let lastError = null;
+            for (const model of modelsToTry) {
+                try {
+                    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            contents: [{ parts: [{ text: prompt }] }],
+                            generationConfig: { responseMimeType: 'application/json' }
+                        })
+                    });
+                    if (!res.ok) {
+                        lastError = new Error(`模型 ${model} 回傳 ${res.status}`);
+                        continue;
+                    }
+                    const data = await res.json();
+                    const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+                    const parsed = JSON.parse(raw);
+                    return parsed;
+                } catch (err) {
+                    lastError = err;
+                }
+            }
+            throw lastError || new Error('無可用 Gemini 模型');
+        }
+
+        // 離線規則健檢
+        function runOfflineAudit(text, docType, direction) {
+            const issues = [];
+            let score = 100;
+            let revised = text;
+            const highlights = [];
+
+            // 1. 檢查不合理日期（排除檔號長數字）
+            const dateRegex = /(?<!\d)(\d{1,2})\s*[月\/]\s*(\d{1,2})\s*(日|號)?(?!\d)/g;
+            let m;
+            while ((m = dateRegex.exec(text)) !== null) {
+                const lineStart = text.lastIndexOf('\n', m.index) + 1;
+                const lineEnd = text.indexOf('\n', m.index);
+                const line = text.slice(lineStart, lineEnd === -1 ? text.length : lineEnd);
+                if (line.includes('檔號') || line.includes('檔　　號')) continue;
+
+                const mo = parseInt(m[1], 10);
+                const d = parseInt(m[2], 10);
+                const daysInMonth = [0, 31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+                if (mo < 1 || mo > 12 || d < 1 || d > daysInMonth[mo]) {
+                    score -= 15;
+                    issues.push({ level: '高優先', title: '偵測到不合理的日期', desc: `內文出現無效日期「${m[0]}」（超出合法月份或該月天數），請立即更正！` });
+                    highlights.push({ text: m[0], cls: 'hl-error', tip: '無效日期，請修正' });
+                } else if (m[3] === '號') {
+                    score -= 3;
+                    issues.push({
+                        level: '建議',
+                        title: '日期用字建議改用「日」',
+                        desc: `「${m[0]}」建議改為正式公文用語「${m[1]}月${m[2]}日」。`,
+                        fixFrom: m[0],
+                        fixTo: `${m[1]}月${m[2]}日`
+                    });
+                    highlights.push({ text: m[0], cls: 'hl-warn', tip: '建議改用「日」' });
+                    revised = revised.replace(m[0], `${m[1]}月${m[2]}日`);
+                }
+            }
+
+            // 2. 檢查中文之間夾雜孤立小寫英文字母（如「有v姓趣」「書f室」）
+            const strayEnRegex = /([\u4e00-\u9fa5])([a-z])([\u4e00-\u9fa5])/g;
+            while ((m = strayEnRegex.exec(text)) !== null) {
+                score -= 8;
+                issues.push({
+                    level: '高優先',
+                    title: '偵測到疑似誤植的英文字母',
+                    desc: `內文「${m[0]}」的中文之間夾雜孤立小寫英文字母「${m[2]}」，請確認是否誤觸按鍵。`,
+                    fixFrom: m[0],
+                    fixTo: `${m[1]}${m[3]}`
+                });
+                highlights.push({ text: m[0], cls: 'hl-error', tip: `疑似誤觸英文字母 ${m[2]}` });
+                revised = revised.replace(m[0], `${m[1]}${m[3]}`);
+            }
+
+            // 3. 常見錯別字字典
+            const typoMap = {
+                '姓趣': '興趣',
+                '在次': '再次',
+                '以經': '已經',
+                '宣佈': '宣布',
+                '公佈': '公布',
+                '因該': '應該',
+                '在見': '再見',
+                '權不': '全不'
+            };
+            Object.entries(typoMap).forEach(([bad, good]) => {
+                if (text.includes(bad)) {
+                    score -= 6;
+                    issues.push({
+                        level: '錯別字',
+                        title: `疑似錯別字「${bad}」`,
+                        desc: `建議修正為「${good}」。`,
+                        fixFrom: bad,
+                        fixTo: good
+                    });
+                    highlights.push({ text: bad, cls: 'hl-typo', tip: `建議改為：${good}` });
+                    revised = revised.split(bad).join(good);
+                }
+            });
+
+            // 4. 口語與重複語句
+            const colloquialMap = {
+                '我們': '本校',
+                '超棒': '優質',
+                '大家': '全體師生'
+            };
+            Object.entries(colloquialMap).forEach(([bad, good]) => {
+                if (text.includes(bad)) {
+                    score -= 4;
+                    issues.push({
+                        level: '語氣',
+                        title: `口語用語「${bad}」`,
+                        desc: `正式公文建議改用「${good}」。`,
+                        fixFrom: bad,
+                        fixTo: good
+                    });
+                    highlights.push({ text: bad, cls: 'hl-warn', tip: `建議改為：${good}` });
+                }
+            });
+
+            if (/截止日期至.+前止/.test(text)) {
+                score -= 5;
+                issues.push({ level: '語病', title: '語意重複', desc: '「截止日期至…前止」語意重複，建議改為「請於…前」。' });
+            }
+
+            // 5. 期望語方向檢查
+            if (direction === 'parallel' && text.includes('核示')) {
+                score -= 10;
+                issues.push({
+                    level: '高優先',
+                    title: '期望語與行文方向不符',
+                    desc: '平行文不應使用「請核示」，建議改為「請 查照」。',
+                    fixFrom: '核示',
+                    fixTo: '查照'
+                });
+                highlights.push({ text: '核示', cls: 'hl-error', tip: '平行文應改用「查照」' });
+                revised = revised.replace(/請\s*核示/g, '請 查照');
+            }
+
+            return {
+                score: Math.max(0, score),
+                issues,
+                revisedText: revised,
+                highlights
+            };
+        }
+
+        function buildHighlightedHTML(text, highlights) {
+            let html = escapeHtml(text);
+            const seen = new Set();
+            (highlights || []).forEach(h => {
+                if (!h.text || seen.has(h.text)) return;
+                seen.add(h.text);
+                const escapedTarget = escapeHtml(h.text);
+                const re = new RegExp(escapedTarget.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g');
+                html = html.replace(re, `<span class="${h.cls}" title="${escapeHtml(h.tip)}">${escapedTarget}</span>`);
+            });
+            return html.replace(/\n/g, '<br>');
+        }
+
+        async function runDocAudit() {
+            const text = document.getElementById('auditText').value.trim();
+            if (!text) {
+                showToast('請先輸入或上傳公文草稿！');
+                return;
+            }
+            const docType = document.getElementById('auditDocType').value;
+            const direction = document.getElementById('auditDirection').value;
+            const apiKey = (document.getElementById('geminiApiKey').value || '').trim();
+            const btn = document.getElementById('runAuditBtn');
+
+            btn.disabled = true;
+            btn.textContent = apiKey ? 'Gemini AI 深度審稿中...' : '分析中...';
+
+            let score = 100;
+            let issues = [];
+            let revised = text;
+            let highlights = [];
+            let usedGemini = false;
+
+            if (apiKey) {
+                try {
+                    const aiRes = await runGeminiAudit(apiKey, text, docType, direction);
+                    score = typeof aiRes.score === 'number' ? aiRes.score : 85;
+                    issues = Array.isArray(aiRes.issues) ? aiRes.issues : [];
+                    revised = aiRes.revisedText || text;
+                    highlights = issues
+                        .filter(i => i.snippet)
+                        .map(i => ({
+                            text: i.snippet,
+                            cls: i.level === '高優先' ? 'hl-error' : (i.level === '錯別字' ? 'hl-typo' : 'hl-warn'),
+                            tip: i.title
+                        }));
+                    // 將 Gemini 回傳的 snippet/fixTo 對應到一鍵修正欄位
+                    issues = issues.map(i => ({
+                        ...i,
+                        fixFrom: i.fixFrom || i.snippet || '',
+                        fixTo: typeof i.fixTo === 'string' ? i.fixTo : ''
+                    }));
+                    usedGemini = true;
+                    showToast('Gemini AI 深度審稿完成！');
+                } catch (err) {
+                    console.warn('Gemini API fallback:', err.message);
+                    const shortErr = String(err.message || '').slice(0, 40);
+                    showToast(`無法連線 Gemini (${shortErr})，已改用離線健檢`);
+                }
+            }
+
+            if (!usedGemini) {
+                const localRes = runOfflineAudit(text, docType, direction);
+                score = localRes.score;
+                issues = localRes.issues;
+                revised = localRes.revisedText;
+                highlights = localRes.highlights;
+            }
+
+            btn.disabled = false;
+            btn.textContent = '開始 AI 公文健檢與提出修改建議';
+
+            window._currentAuditIssues = issues;
+            lastRevisedDraft = revised;
+            const highlightedHTML = buildHighlightedHTML(text, highlights);
+
+            const scoreBadge = document.getElementById('auditScoreBadge');
+            scoreBadge.textContent = `健檢總分：${score} 分`;
+            scoreBadge.className = score >= 90
+                ? 'text-xs font-bold px-3 py-1 rounded-full bg-emerald-100 text-emerald-800'
+                : score >= 75
+                    ? 'text-xs font-bold px-3 py-1 rounded-full bg-amber-100 text-amber-800'
+                    : 'text-xs font-bold px-3 py-1 rounded-full bg-red-100 text-red-800';
+
+            const issuesHTML = issues.length === 0
+                ? '<div class="p-3 bg-emerald-50 border border-emerald-200 rounded-lg text-xs text-emerald-800">未偵測到明顯格式或用字問題！</div>'
+                : issues.map((i, idx) => `
+                    <div class="p-3 bg-red-50/70 border border-red-200 rounded-lg flex items-start justify-between gap-3">
+                        <div class="flex-1 min-w-0">
+                            <div class="flex items-center gap-2 mb-0.5">
+                                <span class="text-[11px] font-bold px-1.5 py-0.5 rounded bg-white border border-red-200 text-red-700">${escapeHtml(i.level || '提醒')}</span>
+                                <span class="text-xs font-bold text-gray-800">${escapeHtml(i.title)}</span>
+                            </div>
+                            <p class="text-xs text-gray-600">${escapeHtml(i.desc)}</p>
+                        </div>
+                        ${i.fixFrom && i.fixTo !== undefined && i.fixTo !== '' ? `
+                        <button type="button" onclick="applySingleFix(${idx})"
+                            class="shrink-0 px-2.5 py-1 bg-brand-600 hover:bg-brand-700 text-white text-[11px] font-semibold rounded-md transition-colors">
+                            一鍵修正
+                        </button>` : ''}
+                    </div>
+                `).join('');
+
+            document.getElementById('auditResultArea').innerHTML = `
+                <div>
+                    <div class="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                        <h3 class="text-xs font-bold text-gray-700">原文錯誤位置標示（滑鼠移到反白處可看說明）</h3>
+                        <div class="flex gap-1.5 text-[10px]">
+                            <span class="hl-error">嚴重錯誤/無效日期</span>
+                            <span class="hl-typo">錯別字</span>
+                            <span class="hl-warn">口語/語病</span>
+                        </div>
+                    </div>
+                    <div class="p-3 bg-gray-50 border border-gray-200 rounded-lg text-xs leading-relaxed max-h-48 overflow-y-auto custom-scrollbar">
+                        ${highlightedHTML}
+                    </div>
+                </div>
+
+                <div>
+                    <h3 class="text-xs font-bold text-gray-700 mb-1.5">偵測到的問題清單（共 ${issues.length} 項）</h3>
+                    <div class="space-y-2 max-h-48 overflow-y-auto custom-scrollbar">
+                        ${issuesHTML}
+                    </div>
+                </div>
+
+                <div>
+                    <div class="flex items-center justify-between mb-1.5">
+                        <h3 class="text-xs font-bold text-gray-700">AI 建議修正版草稿（可直接手動修改）</h3>
+                        <span class="text-[11px] text-gray-400">可自由微調後直接下載 PDF</span>
+                    </div>
+                    <textarea id="revisedDraftEditor" rows="7"
+                        class="w-full p-3 text-xs border border-gray-300 rounded-lg focus:ring-2 focus:ring-brand-500 outline-none custom-scrollbar">${escapeHtml(revised)}</textarea>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                    <button onclick="applyRevisedDraft()" class="py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg shadow-sm transition-colors">
+                        ✓ 套用至產生器預覽
+                    </button>
+                    <button id="downloadRevisedPdfBtn" onclick="downloadRevisedPDF()" class="py-2.5 px-4 bg-red-600 hover:bg-red-700 text-white text-xs font-semibold rounded-lg shadow-sm transition-colors">
+                        直接下載修正版 PDF
+                    </button>
+                </div>
+            `;
+        }
+
+        function applyRevisedDraft() {
+            const editor = document.getElementById('revisedDraftEditor');
+            const text = (editor ? editor.value : lastRevisedDraft).trim();
+            if (!text) return;
+            document.getElementById('aiInstruction').value = text.split('\n')[0].replace(/^主旨[：:]\s*/, '').slice(0, 80);
+            document.getElementById('details').value = text.split('\n').slice(1).join('\n').trim();
+            switchTab('generate');
+            renderDocContent();
+            showToast('已套用修正版至產生器預覽！');
+        }
+
+        function downloadRevisedPDF() {
+            const editor = document.getElementById('revisedDraftEditor');
+            const text = (editor ? editor.value : lastRevisedDraft).trim();
+            if (!text) {
+                showToast('目前沒有可匯出的修正版內容');
+                return;
+            }
+            const temp = document.createElement('div');
+            temp.className = 'doc-paper';
+            temp.style.position = 'fixed';
+            temp.style.left = '-9999px';
+            temp.style.top = '0';
+            temp.style.width = '210mm';
+            temp.style.minHeight = '270mm';
+            temp.style.padding = '20mm';
+            temp.innerHTML = `<div class="doc-body" style="white-space: pre-wrap;">${escapeHtml(text)}</div>`;
+            document.body.appendChild(temp);
+
+            const now = new Date();
+            const ds = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
+            exportElementToSinglePagePDF(temp, `公文_修正版_${ds}.pdf`, document.getElementById('downloadRevisedPdfBtn'))
+                .finally(() => document.body.removeChild(temp));
+        }
+
+        // 初始化
+        window.addEventListener('DOMContentLoaded', () => {
+            const savedKey = localStorage.getItem(GEMINI_KEY_STORAGE) || '';
+            document.getElementById('geminiApiKey').value = savedKey;
+            updateGeminiBadge(savedKey);
+            renderDraftList();
+            renderDocContent();
+        });
+    </script>
+</body>
+</html>
